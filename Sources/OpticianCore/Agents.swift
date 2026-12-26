@@ -40,7 +40,7 @@ public final class AgentStore {
     public private(set) var agents: [Provider: [RunningAgent]] = [:]
     public private(set) var errors: [Provider: String] = [:]
     public private(set) var updatedAt: Date?
-    public let providers: [Provider]
+    public private(set) var providers: [Provider]
     private let sources: [any AgentSource]
     @ObservationIgnored private var isRefreshing = false
     @ObservationIgnored private var poller: Task<Void, Never>?
@@ -48,9 +48,19 @@ public final class AgentStore {
     /// Called after every refresh, for the parts of the app outside SwiftUI.
     @ObservationIgnored public var onChange: (() -> Void)?
 
-    public init(sources: [any AgentSource]) {
+    public init(sources: [any AgentSource], selection: ToolSelection = ToolSelection()) {
         self.sources = sources
-        providers = sources.map(\.provider)
+        providers = selection.ordered(sources, by: \.provider).map(\.provider)
+    }
+
+    public func setSelection(_ selection: ToolSelection) {
+        let previous = providers
+        providers = selection.ordered(sources, by: \.provider).map(\.provider)
+        agents = agents.filter { providers.contains($0.key) }
+        errors = errors.filter { providers.contains($0.key) }
+        if poller != nil, providers.contains(where: { !previous.contains($0) }) {
+            Task { await refresh() }
+        }
     }
 
     public var total: Int { agents.values.reduce(0) { $0 + $1.count } }
@@ -77,7 +87,7 @@ public final class AgentStore {
         isRefreshing = true
         defer { isRefreshing = false }
         let results = await withTaskGroup(of: (Provider, Result<[RunningAgent], Error>).self) { group in
-            for source in sources {
+            for source in sources where providers.contains(source.provider) {
                 group.addTask {
                     do { return (source.provider, .success(try await source.runningAgents())) } catch { return (source.provider, .failure(error)) }
                 }
@@ -86,7 +96,7 @@ public final class AgentStore {
             for await (provider, result) in group { results[provider] = result }
             return results
         }
-        for (provider, result) in results {
+        for (provider, result) in results where providers.contains(provider) {
             switch result {
             case .success(let running):
                 agents[provider] = running

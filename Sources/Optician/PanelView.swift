@@ -15,8 +15,10 @@ struct PanelView: View {
             }
             CPUSection(store: cpu)
             Divider()
-            AgentsSection(store: agents, cpu: cpu)
-            Divider()
+            if !agents.providers.isEmpty {
+                AgentsSection(store: agents, cpu: cpu)
+                Divider()
+            }
             Footer(store: store)
         }
         .padding(14)
@@ -366,6 +368,28 @@ private struct Meter: View {
     }
 }
 
+private struct ToolMenu: View {
+    let provider: Provider
+    @AppStorage private var placement: ToolSelection.Placement
+
+    init(provider: Provider) {
+        self.provider = provider
+        _placement = AppStorage(wrappedValue: .menuBar, Settings.placementKey(provider))
+    }
+
+    var body: some View {
+        Menu(provider.displayName) {
+            Picker(provider.displayName, selection: $placement) {
+                Text("Menu Bar").tag(ToolSelection.Placement.menuBar)
+                Text("Panel Only").tag(ToolSelection.Placement.panelOnly)
+                Text("Off").tag(ToolSelection.Placement.off)
+            }
+            .labelsHidden()
+            .pickerStyle(.inline)
+        }
+    }
+}
+
 private struct Footer: View {
     let store: UsageStore
     @AppStorage(Settings.compactTitle) private var compact = false
@@ -382,12 +406,22 @@ private struct Footer: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
-                .disabled(store.isRefreshing)
+                .disabled(store.isRefreshing || store.providers.isEmpty)
                 .help("Refresh now")
                 Toggle("Compact", isOn: $compact)
                     .toggleStyle(.checkbox)
                     .font(.caption)
                     .help("Numbers only in the menu bar; hover over it to see which is which")
+                Menu {
+                    ForEach(Provider.allCases, id: \.self) { ToolMenu(provider: $0) }
+                } label: {
+                    Label("Tools", systemImage: "gearshape")
+                        .labelStyle(.iconOnly)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Choose which tools to show")
                 Button("Quit") { NSApp.terminate(nil) }
             }
             .buttonStyle(.borderless)
@@ -395,6 +429,7 @@ private struct Footer: View {
     }
 
     private func updatedText(now: Date) -> String {
+        if store.providers.isEmpty { return "CPU only" }
         guard let oldest = store.lastUpdated else { return store.isRefreshing ? "Updating…" : "Not updated yet" }
         if now.timeIntervalSince(oldest) < 60 { return "Updated just now" }
         return "Updated \(oldest.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))"

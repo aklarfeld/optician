@@ -56,23 +56,48 @@ public final class UsageStore {
     }
 
     public private(set) var states: [Provider: State]
-    public let providers: [Provider]
+    public private(set) var selection: ToolSelection
+    public var providers: [Provider] { selection.ordered(sources, by: \.provider).map(\.provider) }
+    public var menuBarProviders: [Provider] {
+        let visible = providers.filter { selection.menuBar.contains($0) }
+        let available = visible.filter { states[$0]?.isUnavailable != true }
+        return available.isEmpty ? visible : available
+    }
     private let sources: [any UsageSource]
     private let now: () -> Date
     @ObservationIgnored private var histories: [Provider: UsageHistory] = [:]
-    @ObservationIgnored private var alertTracker = AlertTracker()
-    @ObservationIgnored private var pollers: [Task<Void, Never>] = []
+    @ObservationIgnored private var alerts: [Provider: AlertTracker] = [:]
+    @ObservationIgnored private var pollers: [Provider: Task<Void, Never>]?
 
     /// Called after every change, for the parts of the app outside SwiftUI.
     @ObservationIgnored public var onChange: (() -> Void)?
     /// Called with each alert `AlertTracker` raises.
     @ObservationIgnored public var onAlert: ((UsageAlert) -> Void)?
 
-    public init(sources: [any UsageSource], now: @escaping () -> Date = Date.init) {
+    public init(sources: [any UsageSource], selection: ToolSelection = ToolSelection(),
+                now: @escaping () -> Date = Date.init) {
         self.sources = sources
         self.now = now
-        providers = sources.map(\.provider)
-        states = Dictionary(uniqueKeysWithValues: sources.map { ($0.provider, State()) })
+        self.selection = selection
+        states = [:]
+        for provider in providers { states[provider] = State() }
+    }
+
+    /// A visibility change keeps the tool's history. Turning it off drops its readings.
+    public func setSelection(_ next: ToolSelection) {
+        let previous = selection
+        selection = next
+        for provider in previous.tracked where !next.tracked.contains(provider) {
+            pollers?.removeValue(forKey: provider)?.cancel()
+            states[provider] = nil
+            histories[provider] = nil
+            alerts[provider] = nil
+        }
+        for source in sources where next.tracked.contains(source.provider) && states[source.provider] == nil {
+            states[source.provider] = State()
+            if pollers != nil { startPolling(source) }
+        }
+        onChange?()
     }
 
     public var isRefreshing: Bool { states.values.contains(where: \.isRefreshing) }
@@ -85,23 +110,26 @@ public final class UsageStore {
 
     /// Starts one loop per tool: refresh, wait as `RefreshSchedule` says, repeat.
     public func startPolling() {
-        guard pollers.isEmpty else { return }
-        pollers = sources.map { source in
-            Task {
-                while !Task.isCancelled {
-                    await refresh(source)
-                    let state = states[source.provider] ?? State()
-                    let delay = RefreshSchedule.delay(
-                        consecutiveFailures: state.consecutiveFailures, transient: state.lastErrorIsTransient)
-                    try? await Task.sleep(for: .seconds(delay))
-                }
+        guard pollers == nil else { return }
+        pollers = [:]
+        for source in sources where states[source.provider] != nil { startPolling(source) }
+    }
+
+    private func startPolling(_ source: any UsageSource) {
+        pollers?[source.provider] = Task {
+            while !Task.isCancelled {
+                await refresh(source)
+                guard let state = states[source.provider] else { return }
+                let delay = RefreshSchedule.delay(
+                    consecutiveFailures: state.consecutiveFailures, transient: state.lastErrorIsTransient)
+                try? await Task.sleep(for: .seconds(delay))
             }
         }
     }
 
     /// Refreshes every tool now, skipping any already mid-refresh.
     public func refresh() async {
-        await refresh(sources)
+        await refresh(sources.filter { states[$0.provider] != nil })
     }
 
     /// Refreshes each tool not tried within `age`, for opening the panel.
@@ -110,7 +138,7 @@ public final class UsageStore {
     public func refreshStale(olderThan age: TimeInterval) async {
         let date = now()
         await refresh(sources.filter { source in
-            let state = states[source.provider] ?? State()
+            guard let state = states[source.provider] else { return false }
             let waitingOnUser = state.error != nil && !state.lastErrorIsTransient
             let triedRecently = state.attemptedAt.map { date.timeIntervalSince($0) < age } ?? false
             return !waitingOnUser && !triedRecently
@@ -129,19 +157,25 @@ public final class UsageStore {
         let provider = source.provider
         guard states[provider]?.isRefreshing == false else { return }
         states[provider]?.isRefreshing = true
-        states[provider]?.attemptedAt = now()
+        let started = now()
+        states[provider]?.attemptedAt = started
         onChange?()
         do {
             let usage = try await source.fetch()
+            // A tool can be switched off while its command is running.
+            guard states[provider]?.attemptedAt == started else { return }
             var state = projected(usage, for: provider)
-            state.attemptedAt = states[provider]?.attemptedAt
+            state.attemptedAt = started
             states[provider] = state
-            for alert in alertTracker.update(provider, usage: usage, creditsRunOut: state.creditsRunOut, now: now()) {
-                onAlert?(alert)
+            let updates = alerts[provider, default: AlertTracker()].update(
+                provider, usage: usage, creditsRunOut: state.creditsRunOut, now: now())
+            if selection.menuBar.contains(provider) {
+                for alert in updates { onAlert?(alert) }
             }
             // Notice, not info: info messages aren't reliably kept for `log show`.
             log.notice("\(provider.displayName, privacy: .public): \(usage.headlinePercent ?? -1, privacy: .public)% used")
         } catch {
+            guard states[provider]?.attemptedAt == started else { return }
             states[provider]?.error = error.localizedDescription
             states[provider]?.consecutiveFailures += 1
             states[provider]?.lastErrorIsTransient = RefreshSchedule.isTransient(error)

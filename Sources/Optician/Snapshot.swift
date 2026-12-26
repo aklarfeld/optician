@@ -16,16 +16,18 @@ enum Snapshot {
         let store: UsageStore
         let clock: Date
         let agents: AgentStore
+        let selection = Settings.selection
         if demo {
-            (store, clock) = await loadedStore(sources: Demo.sources, readings: 4)
-            agents = AgentStore(sources: Demo.agentSources)
+            (store, clock) = await loadedStore(sources: Demo.sources, readings: 4, selection: selection)
+            agents = AgentStore(sources: Demo.agentSources, selection: selection)
             await agents.refresh()
             cpu = CPUStore(initialReading: Demo.cpuReading, initialSuggestion: Demo.cpuSuggestion)
         } else {
-            agents = AgentStore(sources: agentSources)
+            agents = AgentStore(sources: agentSources, selection: selection)
             cpu = CPUStore(agents: { agents.agents })
+            cpu.tracked = Set(selection.tracked)
             await cpu.sampleOnce()
-            (store, clock) = await loadedStore(sources: sources, readings: 1)
+            (store, clock) = await loadedStore(sources: sources, readings: 1, selection: selection)
             await agents.refresh()
             try? await Task.sleep(for: .seconds(1))
             await cpu.sampleOnce()
@@ -60,9 +62,10 @@ enum Snapshot {
     }
 
     /// A store fed `readings` refreshes, ten minutes apart on a fast-forwarded clock.
-    private static func loadedStore(sources: [any UsageSource], readings: Int) async -> (UsageStore, Date) {
+    private static func loadedStore(sources: [any UsageSource], readings: Int,
+                                    selection: ToolSelection = ToolSelection()) async -> (UsageStore, Date) {
         var clock = Date.now
-        let store = UsageStore(sources: sources, now: { clock })
+        let store = UsageStore(sources: sources, selection: selection, now: { clock })
         for _ in 0..<readings {
             await store.refresh()
             clock.addTimeInterval(10 * 60)

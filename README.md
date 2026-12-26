@@ -34,6 +34,14 @@ Tick **Compact** in the panel for numbers only (`56 100 87 · 84`, plan limits
 followed by CPU), at ~40% of the width; macOS hides menu bar items that don't
 fit beside the notch. Hover over either form for the names.
 
+Use the gear in the panel to choose where each tool appears. **Menu Bar**
+is the default. **Panel Only** keeps the limits and agents a click away,
+without a menu bar number or notifications. **Off** stops checking that
+tool and counts its processes with other apps. Menu bar tools come first
+in the panel. For example, keep Codex in the menu bar, put Claude in the
+panel and turn off Antigravity to see `CX 42%  CPU 18%`. You can also leave
+just CPU in the menu bar.
+
 ## Install
 
 ```sh

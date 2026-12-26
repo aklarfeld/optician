@@ -21,10 +21,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var observers: [NSObjectProtocol] = []
 
     init(sources: [any UsageSource], agentSources: [any AgentSource]) {
-        store = UsageStore(sources: sources)
-        let agentsStore = AgentStore(sources: agentSources)
+        let selection = Settings.selection
+        store = UsageStore(sources: sources, selection: selection)
+        let agentsStore = AgentStore(sources: agentSources, selection: selection)
         agents = agentsStore
         cpu = CPUStore(agents: { agentsStore.agents })
+        cpu.tracked = Set(selection.tracked)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -62,12 +64,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.didWake() }
         })
-        // The panel's Compact checkbox writes to UserDefaults.
+        // The panel writes the tool choices and Compact checkbox to UserDefaults.
         observers.append(NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateTitle() }
+            MainActor.assumeIsolated { self?.settingsChanged() }
         })
+    }
+
+    private func settingsChanged() {
+        let selection = Settings.selection
+        if selection != store.selection {
+            cpu.tracked = Set(selection.tracked)
+            agents.setSelection(selection)
+            store.setSelection(selection)
+        }
+        updateTitle()
     }
 
     private func updateTitle() {

@@ -5,6 +5,15 @@ import OpticianCore
 enum Settings {
     /// Numbers only in the menu bar, for crowded menu bars.
     static let compactTitle = "compactTitle"
+
+    static func placementKey(_ provider: Provider) -> String { provider.rawValue + "Placement" }
+
+    static var selection: ToolSelection {
+        ToolSelection { provider in
+            let value = UserDefaults.standard.string(forKey: placementKey(provider))
+            return value.flatMap(ToolSelection.Placement.init(rawValue:)) ?? .menuBar
+        }
+    }
 }
 
 /// The status item's text, such as "CL 56%  CX 100%  AG 87%  CPU 74%", or
@@ -19,7 +28,7 @@ enum MenuBarTitle {
     @MainActor
     static func make(from store: UsageStore, cpu: CPUStore, now: Date, compact: Bool) -> NSAttributedString {
         let title = NSMutableAttributedString()
-        let providers = shownProviders(store)
+        let providers = store.menuBarProviders
         for (index, provider) in providers.enumerated() {
             if index > 0 { title.append(NSAttributedString(string: compact ? " " : "  ")) }
             if !compact {
@@ -72,19 +81,11 @@ enum MenuBarTitle {
         ]))
     }
 
-    /// The tools to show: all but those not set up, unless that's every one
-    /// (then all, as dashes, so the item never vanishes).
-    @MainActor
-    private static func shownProviders(_ store: UsageStore) -> [Provider] {
-        let available = store.providers.filter { store.states[$0]?.isUnavailable != true }
-        return available.isEmpty ? store.providers : available
-    }
-
     /// Names every number, which the compact title leaves to its order, and
     /// includes CPU load and the agents running.
     @MainActor
     static func tooltip(from store: UsageStore, agents: AgentStore, cpu: CPUStore) -> String {
-        let limits = shownProviders(store).map { provider in
+        let limits = store.menuBarProviders.map { provider in
             let percent = store.states[provider]?.usage?.headlinePercent
             return "\(provider.displayName) \(percent.map(UsageFormat.percent) ?? "–")"
         }
@@ -97,7 +98,7 @@ enum MenuBarTitle {
                 extras.append("CPU \(breakdown.total)%")
             }
         }
-        if agents.updatedAt != nil {
+        if agents.updatedAt != nil, !agents.providers.isEmpty {
             let total = cpu.reading?.totalAgents(providers: agents.providers, known: agents.agents) ?? agents.total
             extras.append("\(total) agent\(total == 1 ? "" : "s") running")
         }

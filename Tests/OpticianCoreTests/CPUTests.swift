@@ -35,6 +35,21 @@ struct CPUAttributionTests {
         #expect(reading.severity == .warning)
     }
 
+    @Test func disabledToolIsOtherCPUWithOrWithoutAKnownAgent() {
+        let prev = sample(at: 10, cores: 1)
+        let curr = sample(at: 12, busy: 50, total: 200, cores: 1, processes: [
+            ProcessSample(pid: 10, parent: 1, startTimeNs: 11 * sec, selfTimeNs: sec, name: "agy"),
+        ])
+        for known in [[], [RunningAgent(id: "worker", title: "task", pid: 10)]] {
+            let reading = CPUAttribution.compute(previous: prev, current: curr, agents: [.antigravity: known],
+                                                 ownPID: 999, tracked: [.codex])
+            #expect(reading.totalPercent == 50)
+            #expect(reading.agentsPercent == 0)
+            #expect(reading.unlistedAgents.isEmpty)
+            #expect(reading.topOther.first?.name == "agy")
+        }
+    }
+
     @Test func handlesZeroElapsedTimeAndTicksSafely() {
         let s = sample(at: 10, busy: 100, total: 1_000)
         let reading = CPUAttribution.compute(previous: s, current: s, agents: [:], ownPID: 999)
