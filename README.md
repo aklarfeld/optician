@@ -42,6 +42,10 @@ in the panel. For example, keep Codex in the menu bar, put Claude in the
 panel and turn off Antigravity to see `CX 42%  CPU 18%`. You can also leave
 just CPU in the menu bar.
 
+Turn on **Tool Colors** in the same menu to tell tools apart at a glance,
+even in Compact mode. Claude is copper, Codex blue and Antigravity purple.
+The usual warning, critical and stale colors still take priority on the numbers.
+
 ## Install
 
 ```sh

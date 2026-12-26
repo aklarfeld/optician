@@ -83,14 +83,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateTitle() {
+        guard let button = statusItem.button else { return }
         let compact = UserDefaults.standard.bool(forKey: Settings.compactTitle)
-        let nextTitle = MenuBarTitle.make(from: store, cpu: cpu, now: .now, compact: compact)
-        if statusItem.button?.attributedTitle != nextTitle {
-            statusItem.button?.attributedTitle = nextTitle
+        let colors = UserDefaults.standard.bool(forKey: Settings.toolColors)
+        let nextTitle = MenuBarTitle.make(from: store, cpu: cpu, now: .now, compact: compact, toolColors: colors)
+        if button.attributedTitle != nextTitle || (button.image != nil) != colors {
+            button.attributedTitle = nextTitle
+            button.image = colors ? MenuBarTitle.image(for: nextTitle) : nil
+            button.imagePosition = colors ? .imageOnly : .noImage
         }
         let nextTip = MenuBarTitle.tooltip(from: store, agents: agents, cpu: cpu)
-        if statusItem.button?.toolTip != nextTip {
-            statusItem.button?.toolTip = nextTip
+        if button.toolTip != nextTip {
+            button.toolTip = nextTip
+            button.setAccessibilityLabel(nextTip)
         }
     }
 

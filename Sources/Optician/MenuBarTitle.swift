@@ -5,6 +5,7 @@ import OpticianCore
 enum Settings {
     /// Numbers only in the menu bar, for crowded menu bars.
     static let compactTitle = "compactTitle"
+    static let toolColors = "toolColors"
 
     static func placementKey(_ provider: Provider) -> String { provider.rawValue + "Placement" }
 
@@ -12,6 +13,23 @@ enum Settings {
         ToolSelection { provider in
             let value = UserDefaults.standard.string(forKey: placementKey(provider))
             return value.flatMap(ToolSelection.Placement.init(rawValue:)) ?? .menuBar
+        }
+    }
+}
+
+extension Provider {
+    private static let copper = NSColor(name: nil) { appearance in
+        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return dark ? NSColor(srgbRed: 1, green: 0.62, blue: 0.45, alpha: 1)
+                    : NSColor(srgbRed: 0.74, green: 0.30, blue: 0.13, alpha: 1)
+    }
+
+    /// Distinguish tools without changing the warning, critical or stale colors.
+    var toolColor: NSColor {
+        switch self {
+        case .claude: Self.copper
+        case .codex: .systemBlue
+        case .antigravity: .systemPurple
         }
     }
 }
@@ -26,18 +44,20 @@ enum MenuBarTitle {
     static let staleAfter: TimeInterval = 15 * 60
 
     @MainActor
-    static func make(from store: UsageStore, cpu: CPUStore, now: Date, compact: Bool) -> NSAttributedString {
+    static func make(from store: UsageStore, cpu: CPUStore, now: Date, compact: Bool,
+                     toolColors: Bool = false) -> NSAttributedString {
         let title = NSMutableAttributedString()
         let providers = store.menuBarProviders
         for (index, provider) in providers.enumerated() {
             if index > 0 { title.append(NSAttributedString(string: compact ? " " : "  ")) }
+            let tint = toolColors ? provider.toolColor : nil
             if !compact {
                 title.append(NSAttributedString(string: provider.tag + " ", attributes: [
                     .font: NSFont.systemFont(ofSize: 10, weight: .semibold),
-                    .foregroundColor: NSColor.secondaryLabelColor,
+                    .foregroundColor: tint ?? NSColor.secondaryLabelColor,
                 ]))
             }
-            var (text, color) = value(for: store.states[provider] ?? .init(), now: now)
+            var (text, color) = value(for: store.states[provider] ?? .init(), now: now, tint: tint)
             if compact { text = text.replacingOccurrences(of: "%", with: "") }
             title.append(NSAttributedString(string: text, attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
@@ -105,13 +125,26 @@ enum MenuBarTitle {
         return (limits + extras).joined(separator: " · ")
     }
 
-    private static func value(for state: UsageStore.State, now: Date) -> (String, NSColor) {
+    /// A non-template image keeps the colors on menu bars that tint button text.
+    @MainActor static func image(for title: NSAttributedString) -> NSImage {
+        let size = title.size()
+        let image = NSImage(size: NSSize(width: ceil(size.width), height: 18), flipped: false) { bounds in
+            title.draw(at: NSPoint(x: 0, y: floor((bounds.height - size.height) / 2)))
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+
+    private static func value(for state: UsageStore.State, now: Date, tint: NSColor?) -> (String, NSColor) {
         guard let percent = state.usage?.headlinePercent else {
             let loading = state.usage == nil && state.error == nil
             return (loading ? "…" : "–", .secondaryLabelColor)
         }
-        let stale = state.isStale(at: now, maxAge: staleAfter)
-        return (UsageFormat.percent(percent), stale ? .tertiaryLabelColor : color(for: state.headlineSeverity ?? .normal))
+        let text = UsageFormat.percent(percent)
+        if state.isStale(at: now, maxAge: staleAfter) { return (text, .tertiaryLabelColor) }
+        let severity = state.headlineSeverity ?? .normal
+        return (text, severity == .normal ? tint ?? .labelColor : color(for: severity))
     }
 
     private static func color(for severity: Severity) -> NSColor {

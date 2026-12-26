@@ -29,11 +29,13 @@ struct PanelView: View {
 private struct ProviderSection: View {
     let provider: Provider
     let state: UsageStore.State
+    @AppStorage(Settings.toolColors) private var toolColors = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(provider.displayName).font(.headline)
+                    .foregroundStyle(toolColors ? Color(nsColor: provider.toolColor) : .primary)
                 if let plan = state.usage?.plan {
                     Text(plan).font(.caption).foregroundStyle(.secondary)
                 }
@@ -42,7 +44,9 @@ private struct ProviderSection: View {
             }
             if let usage = state.usage {
                 ForEach(usage.windows, id: \.id) { window in
-                    WindowRow(window: window, severity: state.severity(of: window), runOut: state.runOuts[window.id])
+                    let severity = state.severity(of: window)
+                    let color = toolColors && severity == .normal ? Color(nsColor: provider.toolColor) : severity.color
+                    WindowRow(window: window, color: color, runOut: state.runOuts[window.id])
                 }
                 ForEach(usage.notes, id: \.self) { note in
                     Text(note).font(.caption).foregroundStyle(.secondary)
@@ -71,7 +75,7 @@ private struct ProviderSection: View {
 
 private struct WindowRow: View {
     let window: UsageWindow
-    let severity: Severity
+    let color: Color
     /// When the window runs out at the current pace, if before it resets.
     let runOut: Date?
 
@@ -82,10 +86,10 @@ private struct WindowRow: View {
                 Spacer()
                 Text(UsageFormat.percent(window.usedPercent))
                     .font(.callout.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(severity.color)
+                    .foregroundStyle(color)
             }
             HStack(spacing: 8) {
-                Meter(fraction: window.usedPercent / 100, color: severity.color)
+                Meter(fraction: window.usedPercent / 100, color: color)
                 if let resetsAt = window.resetsAt {
                     // Re-render each minute so the countdown stays current while open.
                     TimelineView(.periodic(from: .now, by: 60)) { context in
@@ -393,6 +397,7 @@ private struct ToolMenu: View {
 private struct Footer: View {
     let store: UsageStore
     @AppStorage(Settings.compactTitle) private var compact = false
+    @AppStorage(Settings.toolColors) private var toolColors = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -414,6 +419,8 @@ private struct Footer: View {
                     .help("Numbers only in the menu bar; hover over it to see which is which")
                 Menu {
                     ForEach(Provider.allCases, id: \.self) { ToolMenu(provider: $0) }
+                    Divider()
+                    Toggle("Tool Colors", isOn: $toolColors)
                 } label: {
                     Label("Tools", systemImage: "gearshape")
                         .labelStyle(.iconOnly)

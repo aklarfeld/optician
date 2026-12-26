@@ -33,15 +33,16 @@ enum Snapshot {
             await cpu.sampleOnce()
         }
 
+        let colors = UserDefaults.standard.bool(forKey: Settings.toolColors)
         for compact in [false, true] {
-            let width = MenuBarTitle.make(from: store, cpu: cpu, now: clock, compact: compact).size().width
+            let width = MenuBarTitle.make(from: store, cpu: cpu, now: clock, compact: compact, toolColors: colors).size().width
             print("\(compact ? "compact" : "full") title: \(Int(width.rounded()))pt wide")
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             let content = VStack(alignment: .trailing, spacing: 6) {
-                TitlePreview(title: MenuBarTitle.make(from: store, cpu: cpu, now: clock, compact: false))
-                TitlePreview(title: MenuBarTitle.make(from: store, cpu: cpu, now: clock, compact: true))
+                TitlePreview(title: MenuBarTitle.make(from: store, cpu: cpu, now: clock, compact: false, toolColors: colors))
+                TitlePreview(title: MenuBarTitle.make(from: store, cpu: cpu, now: clock, compact: true, toolColors: colors))
                 PanelView(store: store, agents: agents, cpu: cpu)
                     .background(.background, in: RoundedRectangle(cornerRadius: 10))
             }
