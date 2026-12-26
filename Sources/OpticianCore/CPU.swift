@@ -120,6 +120,11 @@ public struct CPUReading: Equatable, Sendable {
     public var otherPercent: Double { max(0, totalPercent - agentsPercent) }
     public var severity: Severity { Severity(percent: totalPercent) }
 
+    /// True when CPU is maxed out (>= 90%), or heavily loaded (>= 75%) with a full run queue.
+    public var isSaturated: Bool {
+        severity == .critical || (severity == .warning && loadAverage >= Double(max(1, coreCount)))
+    }
+
     /// CPU percent attributed to `agent`, falling back to its PID if its id changed.
     public func percent(for agent: RunningAgent) -> Double {
         if let direct = byAgent[agent.id] { return direct }

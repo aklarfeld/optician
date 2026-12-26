@@ -351,6 +351,14 @@ struct CPUAttributionTests {
         ) == "Visual Studio Code")
         #expect(CPUAttribution.appName(forExecutable: "/Users/me/.nvm/versions/node/v24/bin/node", fallback: "node") == "node")
     }
+
+    @Test func marksSaturatedOnlyWhenCPUIsActuallyHigh() {
+        // High lagging/I/O load average at 30% CPU is not CPU saturation.
+        #expect(!CPUReading(totalPercent: 30, agentsPercent: 10, loadAverage: 18, coreCount: 16).isSaturated)
+        #expect(!CPUReading(totalPercent: 78, agentsPercent: 50, loadAverage: 12, coreCount: 16).isSaturated)
+        #expect(CPUReading(totalPercent: 78, agentsPercent: 50, loadAverage: 16, coreCount: 16).isSaturated)
+        #expect(CPUReading(totalPercent: 90, agentsPercent: 60, loadAverage: 10, coreCount: 16).isSaturated)
+    }
 }
 
 @MainActor

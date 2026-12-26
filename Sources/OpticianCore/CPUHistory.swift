@@ -53,7 +53,7 @@ public struct CPUHistory: Sendable {
         let other: [String: Double]
 
         var isSaturated: Bool {
-            totalPercent >= 80 || loadAverage >= Double(max(1, coreCount))
+            totalPercent >= 80 || (totalPercent >= 75 && loadAverage >= Double(max(1, coreCount)))
         }
     }
 
@@ -116,7 +116,7 @@ public struct CPUHistory: Sendable {
         // Don't nag if the Mac has already cooled down over the last minute.
         let recent = window.filter { latest.date.timeIntervalSince($0.date) <= Self.recentSpan }
         let recentAvg = recent.reduce(0.0) { $0 + $1.totalPercent } / Double(max(1, recent.count))
-        let stillContended = latest.loadAverage >= Double(max(1, latest.coreCount)) * 0.75
+        let stillContended = latest.totalPercent >= 50 && latest.loadAverage >= Double(max(1, latest.coreCount))
         guard recentAvg >= Self.cooledDownAverage || stillContended else { return nil }
 
         let spanText = Self.spanLabel(span)

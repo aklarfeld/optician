@@ -156,7 +156,7 @@ private struct CPUSection: View {
                     LegendDot(color: reading.severity.color, label: "Agents \(breakdown.agents)%")
                     LegendDot(color: reading.severity.color.opacity(0.35), label: "Other \(breakdown.other)%")
                     Spacer()
-                    if reading.severity == .critical || reading.loadAverage >= Double(reading.coreCount) {
+                    if reading.isSaturated {
                         Text("Saturated")
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(reading.severity == .critical ? .red : .orange)

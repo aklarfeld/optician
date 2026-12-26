@@ -39,6 +39,16 @@ struct CPUHistoryTests {
         #expect(history.suggestion(at: now) == nil)
     }
 
+    @Test func doesNotTreatHighIOLoadAtLowCPUAsSaturation() {
+        var history = CPUHistory()
+        let ioWait = CPUReading(
+            totalPercent: 30, agentsPercent: 10, loadAverage: 19.0, coreCount: 16,
+            topOther: [CPUConsumer(name: "Google Chrome", percent: 12)]
+        )
+        let now = feed(into: &history, reading: ioWait, count: 21, step: 30)
+        #expect(history.suggestion(at: now) == nil)
+    }
+
     @Test func suggestsPausingSingleDominantAgentOverTenMinutes() {
         var history = CPUHistory()
         let codex = RunningAgent(id: "x1", title: "Grill me on the handoff doc")
