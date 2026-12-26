@@ -9,12 +9,19 @@ public struct RunningAgent: Equatable, Sendable, Identifiable {
     public var status: String?
     /// The titles of its sub-agents still running.
     public var subagents: [String]
+    /// Process id, when the source knows it directly.
+    public var pid: pid_t?
+    /// Working directory, when known (used to match Codex threads to processes).
+    public var cwd: String?
 
-    public init(id: String, title: String, status: String? = nil, subagents: [String] = []) {
+    public init(id: String, title: String, status: String? = nil, subagents: [String] = [],
+                pid: pid_t? = nil, cwd: String? = nil) {
         self.id = id
         self.title = title
         self.status = status
         self.subagents = subagents
+        self.pid = pid
+        self.cwd = cwd
     }
 }
 
@@ -128,7 +135,9 @@ public struct ClaudeAgentSource: AgentSource {
                 id: session.sessionId,
                 title: session.name ?? session.cwd.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Claude Code",
                 status: session.status,
-                subagents: Self.runningSubagents(of: session.sessionId, in: projects, now: now())
+                subagents: Self.runningSubagents(of: session.sessionId, in: projects, now: now()),
+                pid: session.pid,
+                cwd: session.cwd
             )
         }
     }
@@ -159,6 +168,7 @@ public struct ClaudeAgentSource: AgentSource {
         let name: String?
         let status: String?
         let cwd: String?
+        let pid: pid_t?
     }
 
     private struct SubagentMeta: Decodable {
@@ -206,7 +216,8 @@ public struct CodexAgentSource: AgentSource {
         let tops = recent.filter { $0.parentThreadId.map { !recentIDs.contains($0) } ?? true }
         return tops.map { thread in
             RunningAgent(id: thread.id, title: thread.title,
-                         subagents: recent.filter { $0.parentThreadId == thread.id }.map(\.title))
+                         subagents: recent.filter { $0.parentThreadId == thread.id }.map(\.title),
+                         cwd: thread.cwd)
         }
     }
 
@@ -224,6 +235,7 @@ public struct CodexAgentSource: AgentSource {
         let updatedAt: TimeInterval
         let parentThreadId: String?
         let agentNickname: String?
+        let cwd: String?
 
         /// Its name, else the first line of its first message.
         var title: String {
@@ -255,7 +267,8 @@ public struct AntigravityAgentSource: AgentSource {
         return processes()
             .filter { Self.names.contains(URL(fileURLWithPath: $0.executable).lastPathComponent) && $0.parent != ownPID }
             .sorted { $0.pid < $1.pid }
-            .map { RunningAgent(id: "\($0.pid)", title: $0.cwd.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "agy") }
+            .map { RunningAgent(id: "\($0.pid)", title: $0.cwd.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "agy",
+                                pid: $0.pid, cwd: $0.cwd) }
     }
 }
 

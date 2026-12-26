@@ -12,20 +12,35 @@ import OpticianCore
 @MainActor
 enum Snapshot {
     static func write(to directory: URL, sources: [any UsageSource], agentSources: [any AgentSource], demo: Bool) async throws {
-        let (store, clock) = await loadedStore(sources: demo ? Demo.sources : sources, readings: demo ? 4 : 1)
-        let agents = AgentStore(sources: demo ? Demo.agentSources : agentSources)
-        await agents.refresh()
+        let cpu: CPUStore
+        let store: UsageStore
+        let clock: Date
+        let agents: AgentStore
+        if demo {
+            (store, clock) = await loadedStore(sources: Demo.sources, readings: 4)
+            agents = AgentStore(sources: Demo.agentSources)
+            await agents.refresh()
+            cpu = CPUStore(initialReading: Demo.cpuReading, initialSuggestion: Demo.cpuSuggestion)
+        } else {
+            agents = AgentStore(sources: agentSources)
+            cpu = CPUStore(agents: { agents.agents })
+            await cpu.sampleOnce()
+            (store, clock) = await loadedStore(sources: sources, readings: 1)
+            await agents.refresh()
+            try? await Task.sleep(for: .seconds(1))
+            await cpu.sampleOnce()
+        }
 
         for compact in [false, true] {
-            let width = MenuBarTitle.make(from: store, now: clock, compact: compact).size().width
+            let width = MenuBarTitle.make(from: store, cpu: cpu, now: clock, compact: compact).size().width
             print("\(compact ? "compact" : "full") title: \(Int(width.rounded()))pt wide")
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             let content = VStack(alignment: .trailing, spacing: 6) {
-                TitlePreview(title: MenuBarTitle.make(from: store, now: clock, compact: false))
-                TitlePreview(title: MenuBarTitle.make(from: store, now: clock, compact: true))
-                PanelView(store: store, agents: agents)
+                TitlePreview(title: MenuBarTitle.make(from: store, cpu: cpu, now: clock, compact: false))
+                TitlePreview(title: MenuBarTitle.make(from: store, cpu: cpu, now: clock, compact: true))
+                PanelView(store: store, agents: agents, cpu: cpu)
                     .background(.background, in: RoundedRectangle(cornerRadius: 10))
             }
             .padding(10)
@@ -39,8 +54,9 @@ enum Snapshot {
         let (store, clock) = await loadedStore(sources: Demo.sources, readings: 4)
         let agents = AgentStore(sources: Demo.agentSources)
         await agents.refresh()
-        let title = MenuBarTitle.make(from: store, now: clock, compact: false)
-        try render(Promo(store: store, agents: agents, title: title), appearance: .darkAqua, to: file)
+        let cpu = CPUStore(initialReading: Demo.cpuReading, initialSuggestion: Demo.cpuSuggestion)
+        let title = MenuBarTitle.make(from: store, cpu: cpu, now: clock, compact: false)
+        try render(Promo(store: store, agents: agents, cpu: cpu, title: title), appearance: .darkAqua, to: file)
     }
 
     /// A store fed `readings` refreshes, ten minutes apart on a fast-forwarded clock.
@@ -71,6 +87,7 @@ enum Snapshot {
 private struct Promo: View {
     let store: UsageStore
     let agents: AgentStore
+    let cpu: CPUStore
     let title: NSAttributedString
 
     var body: some View {
@@ -81,7 +98,7 @@ private struct Promo: View {
                     .padding(.top, 150)
                     .padding(.leading, 64)
                 Spacer(minLength: 40)
-                PanelView(store: store, agents: agents)
+                PanelView(store: store, agents: agents, cpu: cpu)
                     .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.12)))
                     .shadow(color: .black.opacity(0.5), radius: 30, y: 14)
@@ -147,7 +164,7 @@ private struct Pitch: View {
                 Feature(symbol: "menubar.rectangle", text: "Claude, Codex and Antigravity at a glance")
                 Feature(symbol: "chart.line.uptrend.xyaxis", text: "Warns when you're on pace to run out")
                 Feature(symbol: "bell.badge", text: "Notifies at 90%, on reset, and before credits run dry")
-                Feature(symbol: "person.2", text: "Shows which agents are running, and on what")
+                Feature(symbol: "person.2", text: "Shows running agents and their CPU load")
                 Feature(symbol: "lock.shield", text: "Asks each tool's own CLI: never touches a token")
             }
             .padding(.top, 44)
@@ -217,6 +234,24 @@ private enum Demo {
         Agents(provider: .codex, agents: [RunningAgent(id: "x1", title: "Grill me on the handoff doc")]),
         Agents(provider: .antigravity, agents: [RunningAgent(id: "a1", title: "voice-ux"), RunningAgent(id: "a2", title: "data-pipeline")]),
     ]
+
+    static let cpuReading = CPUReading(
+        totalPercent: 84,
+        agentsPercent: 58,
+        loadAverage: 13.4,
+        coreCount: 16,
+        byProvider: [.claude: 12, .codex: 36, .antigravity: 10],
+        byAgent: ["c1": 10, "c2": 2, "x1": 36, "a1": 8, "a2": 2],
+        topOther: [
+            CPUConsumer(name: "Google Chrome", percent: 16),
+            CPUConsumer(name: "node", percent: 6),
+            CPUConsumer(name: "macOS", percent: 4),
+        ]
+    )
+
+    static let cpuSuggestion = CPUSuggestion(
+        text: "Pause Codex “Grill me on the handoff…” — 36% avg over 10m"
+    )
 
     static let sources: [any UsageSource] = [
         Source(provider: .claude) { step in

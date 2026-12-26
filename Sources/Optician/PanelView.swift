@@ -5,6 +5,7 @@ import OpticianCore
 struct PanelView: View {
     let store: UsageStore
     let agents: AgentStore
+    let cpu: CPUStore
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -12,7 +13,9 @@ struct PanelView: View {
                 ProviderSection(provider: provider, state: store.states[provider] ?? .init())
                 Divider()
             }
-            AgentsSection(store: agents)
+            CPUSection(store: cpu)
+            Divider()
+            AgentsSection(store: agents, cpu: cpu)
             Divider()
             Footer(store: store)
         }
@@ -116,26 +119,152 @@ private struct PaceWarning: View {
     }
 }
 
-/// How many agents are running, and on what.
+/// Mac CPU load, split between AI agents and everything else, so you can see
+/// at a glance when the computer is saturated and whether agents are why.
+private struct CPUSection: View {
+    static let shownOther = 3
+    let store: CPUStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("CPU").font(.headline)
+                if let reading = store.reading {
+                    Text(String(format: "load %.1f / %d", reading.loadAverage, reading.coreCount))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if let reading = store.reading {
+                    Text(UsageFormat.percent(reading.totalPercent))
+                        .font(.callout.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(reading.severity.color)
+                } else {
+                    Text("Measuring…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if let reading = store.reading {
+                let breakdown = reading.roundedBreakdown
+                StackedMeter(
+                    primary: Double(breakdown.agents) / 100,
+                    total: Double(breakdown.total) / 100,
+                    color: reading.severity.color
+                )
+                HStack(spacing: 10) {
+                    LegendDot(color: reading.severity.color, label: "Agents \(breakdown.agents)%")
+                    LegendDot(color: reading.severity.color.opacity(0.35), label: "Other \(breakdown.other)%")
+                    Spacer()
+                    if reading.severity == .critical || reading.loadAverage >= Double(reading.coreCount) {
+                        Text("Saturated")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(reading.severity == .critical ? .red : .orange)
+                    }
+                }
+                let other = Array(reading.topOther.prefix(Self.shownOther))
+                if !other.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(other) { consumer in
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(reading.severity.color.opacity(0.35))
+                                    .frame(width: 6, height: 6)
+                                Text(consumer.name)
+                                    .font(.caption)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Spacer(minLength: 4)
+                                Text(UsageFormat.percent(consumer.percent))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(agentCPUColor(consumer.percent))
+                                    .frame(minWidth: 30, alignment: .trailing)
+                            }
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+                if let suggestion = store.suggestion {
+                    Label(suggestion.text, systemImage: "lightbulb")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+                }
+            }
+        }
+    }
+}
+
+private struct LegendDot: View {
+    let color: Color
+    let label: String
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(label).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct StackedMeter: View {
+    let primary: Double
+    let total: Double
+    let color: Color
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let totalWidth = width * min(max(total, 0), 1)
+            let primaryWidth = width * min(max(primary, 0), min(max(total, 0), 1))
+            ZStack(alignment: .leading) {
+                Capsule().fill(.quaternary)
+                if totalWidth > 0 {
+                    Capsule().fill(color.opacity(0.35)).frame(width: totalWidth)
+                }
+                if primaryWidth > 0 {
+                    Capsule().fill(color).frame(width: primaryWidth)
+                }
+            }
+        }
+        .frame(height: 6)
+    }
+}
+
+/// How many agents are running, on what, and how much of the Mac's CPU each uses.
 private struct AgentsSection: View {
     let store: AgentStore
+    let cpu: CPUStore
+
+    private var totalCount: Int {
+        cpu.reading?.totalAgents(providers: store.providers, known: store.agents) ?? store.total
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Agents").font(.headline)
                 Spacer()
-                Text(store.updatedAt == nil ? "Looking…" : "\(store.total) running")
+                Text(store.updatedAt == nil ? "Looking…" : "\(totalCount) running")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
             ForEach(store.providers, id: \.self) { provider in
-                let running = store.agents[provider] ?? []
+                let known = store.agents[provider] ?? []
+                let running = cpu.reading?.mergedAgents(for: provider, known: known) ?? known
+                let providerCPU = cpu.reading?.byProvider[provider] ?? 0
                 if !running.isEmpty || store.errors[provider] != nil {
-                    ToolAgents(provider: provider, agents: running, error: store.errors[provider])
+                    ToolAgents(
+                        provider: provider,
+                        agents: running,
+                        providerCPU: providerCPU,
+                        reading: cpu.reading,
+                        error: store.errors[provider]
+                    )
                 }
             }
-            if store.updatedAt != nil, store.total == 0, store.errors.isEmpty {
+            if store.updatedAt != nil, totalCount == 0, store.errors.isEmpty {
                 Text("None running").font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -146,15 +275,27 @@ private struct ToolAgents: View {
     static let shown = 4
     let provider: Provider
     let agents: [RunningAgent]
+    let providerCPU: Double
+    let reading: CPUReading?
     let error: String?
 
     var body: some View {
+        let visible = Array(agents.prefix(Self.shown))
+        let showCPUColumn = visible.contains { (reading?.percent(for: $0) ?? 0).rounded() >= 1 }
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Text(provider.displayName).font(.callout)
                 Text("\(agents.count)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                Spacer()
+                if providerCPU.rounded() >= 1 {
+                    Text(UsageFormat.percent(providerCPU))
+                        .font(.caption.monospacedDigit().weight(.medium))
+                        .foregroundStyle(agentCPUColor(providerCPU))
+                }
             }
-            ForEach(agents.prefix(Self.shown)) { AgentRow(agent: $0) }
+            ForEach(visible) { agent in
+                AgentRow(agent: agent, cpuPercent: reading?.percent(for: agent) ?? 0, reserveCPUColumn: showCPUColumn)
+            }
             if agents.count > Self.shown {
                 Text("+\(agents.count - Self.shown) more").font(.caption).foregroundStyle(.secondary)
             }
@@ -167,17 +308,27 @@ private struct ToolAgents: View {
 
 private struct AgentRow: View {
     let agent: RunningAgent
+    let cpuPercent: Double
+    let reserveCPUColumn: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 Circle()
-                    .fill(agent.status == "idle" ? Color.secondary.opacity(0.5) : .green)
+                    .fill(agent.status == "idle" && cpuPercent.rounded() < 1 ? Color.secondary.opacity(0.5) : .green)
                     .frame(width: 6, height: 6)
                 Text(agent.title).font(.caption).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 4)
                 if let status = agent.status {
                     Text(status).font(.caption2).foregroundStyle(.secondary)
+                }
+                if cpuPercent.rounded() >= 1 {
+                    Text(UsageFormat.percent(cpuPercent))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(agentCPUColor(cpuPercent))
+                        .frame(minWidth: 30, alignment: .trailing)
+                } else if reserveCPUColumn {
+                    Color.clear.frame(width: 30, height: 1)
                 }
             }
             ForEach(Array(agent.subagents.enumerated()), id: \.offset) { _, subagent in
@@ -188,6 +339,15 @@ private struct AgentRow: View {
                     .padding(.leading, 12)
             }
         }
+    }
+}
+
+/// Highlights an individual agent or tool when it consumes a large share of the whole Mac.
+private func agentCPUColor(_ percent: Double) -> Color {
+    switch percent.rounded() {
+    case 50...: .red
+    case 25...: .orange
+    default: .secondary
     }
 }
 

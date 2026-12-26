@@ -9,22 +9,55 @@ let agentSources: [any AgentSource] = [ClaudeAgentSource(tools: tools), CodexAge
 if CommandLine.arguments.contains("--print") {
     // Fetch once, print and exit: for checking the sources from a terminal.
     Task {
+        let sampler = DarwinCPUSampler()
+        let baseline = sampler.sample()
         for source in sources {
             let result: Result<ProviderUsage, Error>
             do { result = .success(try await source.fetch()) } catch { result = .failure(error) }
             print(UsageFormat.report(source.provider, result, now: .now) + "\n")
         }
-        print("Agents running")
+        var foundAgents: [Provider: [RunningAgent]] = [:]
+        var agentErrors: [Provider: String] = [:]
         for source in agentSources {
             do {
-                let agents = try await source.runningAgents()
-                print("  \(source.provider.displayName): \(agents.count)")
-                for agent in agents {
-                    print("    \(agent.title)" + (agent.status.map { " (\($0))" } ?? ""))
-                    agent.subagents.forEach { print("      ↳ \($0)") }
-                }
+                foundAgents[source.provider] = try await source.runningAgents()
             } catch {
-                print("  \(source.provider.displayName): \(error.localizedDescription)")
+                agentErrors[source.provider] = error.localizedDescription
+            }
+        }
+        // Let at least a short window pass if usage/agents finished quickly.
+        try? await Task.sleep(for: .milliseconds(500))
+        let reading: CPUReading? = baseline.flatMap { prev in
+            sampler.sample().map { curr in
+                CPUAttribution.compute(previous: prev, current: curr, agents: foundAgents)
+            }
+        }
+        if let reading {
+            let breakdown = reading.roundedBreakdown
+            let load = String(format: "%.1f", reading.loadAverage)
+            print("CPU  \(breakdown.total)%  (load \(load) / \(reading.coreCount) · agents \(breakdown.agents)% · other \(breakdown.other)%)")
+            for consumer in reading.topOther.prefix(3) {
+                print("  \(consumer.name)  \(UsageFormat.percent(consumer.percent))")
+            }
+            print("")
+        }
+        print("Agents running")
+        for source in agentSources {
+            if let error = agentErrors[source.provider] {
+                print("  \(source.provider.displayName): \(error)")
+                continue
+            }
+            let known = foundAgents[source.provider] ?? []
+            let agents = reading?.mergedAgents(for: source.provider, known: known) ?? known
+            let providerCPU = reading?.byProvider[source.provider] ?? 0
+            let cpuSuffix = providerCPU.rounded() >= 1 ? " (\(UsageFormat.percent(providerCPU)))" : ""
+            print("  \(source.provider.displayName): \(agents.count)\(cpuSuffix)")
+            for agent in agents {
+                let status = agent.status.map { " (\($0))" } ?? ""
+                let pct = reading?.percent(for: agent) ?? 0
+                let agentCPU = pct.rounded() >= 1 ? "  \(UsageFormat.percent(pct))" : ""
+                print("    \(agent.title)\(status)\(agentCPU)")
+                agent.subagents.forEach { print("      ↳ \($0)") }
             }
         }
         exit(0)

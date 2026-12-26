@@ -7,8 +7,8 @@ enum Settings {
     static let compactTitle = "compactTitle"
 }
 
-/// The status item's text, such as "CL 56%  CX 100%  AG 87%", or "56 100 87"
-/// when compact, at 40% of the width. Tools not set up are left out. A number turns
+/// The status item's text, such as "CL 56%  CX 100%  AG 87%  CPU 74%", or
+/// "56 100 87 · 74" when compact. Tools not set up are left out. A number turns
 /// orange at 75%, or sooner when projected to run out before it resets; red at
 /// 90%; and grey when it is stale: its last refresh failed, or it hasn't
 /// refreshed in 15 minutes.
@@ -17,9 +17,10 @@ enum MenuBarTitle {
     static let staleAfter: TimeInterval = 15 * 60
 
     @MainActor
-    static func make(from store: UsageStore, now: Date, compact: Bool) -> NSAttributedString {
+    static func make(from store: UsageStore, cpu: CPUStore, now: Date, compact: Bool) -> NSAttributedString {
         let title = NSMutableAttributedString()
-        for (index, provider) in shownProviders(store).enumerated() {
+        let providers = shownProviders(store)
+        for (index, provider) in providers.enumerated() {
             if index > 0 { title.append(NSAttributedString(string: compact ? " " : "  ")) }
             if !compact {
                 title.append(NSAttributedString(string: provider.tag + " ", attributes: [
@@ -34,7 +35,41 @@ enum MenuBarTitle {
                 .foregroundColor: color,
             ]))
         }
+        appendCPU(to: title, reading: cpu.reading, compact: compact, hasPrefix: !providers.isEmpty)
         return title
+    }
+
+    private static func appendCPU(to title: NSMutableAttributedString, reading: CPUReading?,
+                                  compact: Bool, hasPrefix: Bool) {
+        if hasPrefix {
+            if compact {
+                title.append(NSAttributedString(string: " · ", attributes: [
+                    .font: NSFont.systemFont(ofSize: 11, weight: .regular),
+                    .foregroundColor: NSColor.secondaryLabelColor,
+                ]))
+            } else {
+                title.append(NSAttributedString(string: "  "))
+            }
+        }
+        if !compact {
+            title.append(NSAttributedString(string: "CPU ", attributes: [
+                .font: NSFont.systemFont(ofSize: 10, weight: .semibold),
+                .foregroundColor: NSColor.secondaryLabelColor,
+            ]))
+        }
+        let (text, textColor): (String, NSColor)
+        if let reading {
+            let formatted = UsageFormat.percent(reading.totalPercent)
+            text = compact ? formatted.replacingOccurrences(of: "%", with: "") : formatted
+            textColor = color(for: reading.severity)
+        } else {
+            text = "…"
+            textColor = .secondaryLabelColor
+        }
+        title.append(NSAttributedString(string: text, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
+            .foregroundColor: textColor,
+        ]))
     }
 
     /// The tools to show: all but those not set up, unless that's every one
@@ -46,15 +81,27 @@ enum MenuBarTitle {
     }
 
     /// Names every number, which the compact title leaves to its order, and
-    /// counts the agents running.
+    /// includes CPU load and the agents running.
     @MainActor
-    static func tooltip(from store: UsageStore, agents: AgentStore) -> String {
+    static func tooltip(from store: UsageStore, agents: AgentStore, cpu: CPUStore) -> String {
         let limits = shownProviders(store).map { provider in
             let percent = store.states[provider]?.usage?.headlinePercent
             return "\(provider.displayName) \(percent.map(UsageFormat.percent) ?? "–")"
         }
-        let running = agents.updatedAt == nil ? [] : ["\(agents.total) agent\(agents.total == 1 ? "" : "s") running"]
-        return (limits + running).joined(separator: " · ")
+        var extras: [String] = []
+        if let reading = cpu.reading {
+            let breakdown = reading.roundedBreakdown
+            if breakdown.agents > 0 {
+                extras.append("CPU \(breakdown.total)% (\(breakdown.agents)% agents)")
+            } else {
+                extras.append("CPU \(breakdown.total)%")
+            }
+        }
+        if agents.updatedAt != nil {
+            let total = cpu.reading?.totalAgents(providers: agents.providers, known: agents.agents) ?? agents.total
+            extras.append("\(total) agent\(total == 1 ? "" : "s") running")
+        }
+        return (limits + extras).joined(separator: " · ")
     }
 
     private static func value(for state: UsageStore.State, now: Date) -> (String, NSColor) {

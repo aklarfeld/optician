@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private let store: UsageStore
     private let agents: AgentStore
+    private let cpu: CPUStore
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let popover = NSPopover()
     private let notifier = Notifier()
@@ -21,7 +22,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     init(sources: [any UsageSource], agentSources: [any AgentSource]) {
         store = UsageStore(sources: sources)
-        agents = AgentStore(sources: agentSources)
+        let agentsStore = AgentStore(sources: agentSources)
+        agents = agentsStore
+        cpu = CPUStore(agents: { agentsStore.agents })
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -30,18 +33,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePanel(_:))
 
-        let panel = NSHostingController(rootView: PanelView(store: store, agents: agents))
+        let panel = NSHostingController(rootView: PanelView(store: store, agents: agents, cpu: cpu))
         panel.sizingOptions = .preferredContentSize
         popover.contentViewController = panel
         popover.behavior = .transient
 
         store.onChange = { [weak self] in self?.updateTitle() }
         agents.onChange = { [weak self] in self?.updateTitle() }
+        cpu.onChange = { [weak self] in self?.updateTitle() }
         store.onAlert = { [weak self] in self?.notifier.post($0) }
         notifier.start()
         updateTitle()
         store.startPolling()
         agents.startPolling()
+        cpu.startPolling()
 
         // Usage goes stale with age alone when a refresh hangs, and nothing
         // else redraws the title then.
@@ -67,11 +72,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateTitle() {
         let compact = UserDefaults.standard.bool(forKey: Settings.compactTitle)
-        statusItem.button?.attributedTitle = MenuBarTitle.make(from: store, now: .now, compact: compact)
-        statusItem.button?.toolTip = MenuBarTitle.tooltip(from: store, agents: agents)
+        let nextTitle = MenuBarTitle.make(from: store, cpu: cpu, now: .now, compact: compact)
+        if statusItem.button?.attributedTitle != nextTitle {
+            statusItem.button?.attributedTitle = nextTitle
+        }
+        let nextTip = MenuBarTitle.tooltip(from: store, agents: agents, cpu: cpu)
+        if statusItem.button?.toolTip != nextTip {
+            statusItem.button?.toolTip = nextTip
+        }
     }
 
     private func didWake() {
+        cpu.resetBaseline()
         // The network is often still reconnecting right after wake.
         Task {
             try? await Task.sleep(for: .seconds(10))

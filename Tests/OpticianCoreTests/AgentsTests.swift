@@ -46,7 +46,10 @@ struct ClaudeAgentSourceTests {
     }
 
     @Test func keepsEachSessionsStatus() async throws {
-        #expect(try await source(config: try ClaudeConfig()).runningAgents().map(\.status) == ["busy", "idle"])
+        let agents = try await source(config: try ClaudeConfig()).runningAgents()
+        #expect(agents.map(\.status) == ["busy", "idle"])
+        #expect(agents.map(\.pid) == [101, 102])
+        #expect(agents.map(\.cwd) == ["/Users/me/Code/app", "/Users/me/Code/billing"])
     }
 
     @Test func listsSubagentsThatHaveNotFinished() async throws {
@@ -141,6 +144,8 @@ struct AntigravityAgentSourceTests {
             ProcessEntry(pid: 11, parent: 1, executable: "/Users/me/.local/bin/agy", cwd: "/Users/me/Code/data-pipeline"),
         ])
         #expect(running.map(\.title) == ["voice-ux", "data-pipeline"])
+        #expect(running.map(\.pid) == [10, 11])
+        #expect(running.map(\.cwd) == ["/Users/me/Code/voice-ux", "/Users/me/Code/data-pipeline"])
     }
 
     @Test func leavesOutOpticiansOwnAgyCalls() async throws {

@@ -2,11 +2,12 @@
 
 ![Optician's menu bar item and panel](docs/optician.png)
 
-Keeps an eye on your AI plan limits. A macOS menu bar item showing how much of
-your Claude, Codex and Antigravity plan limits you have used:
+Keeps an eye on your AI plan limits and Mac CPU load. A macOS menu bar item
+showing how much of your Claude, Codex and Antigravity plan limits you have
+used, alongside total CPU load:
 
 ```
-CL 56%  CX 100%  AG 87%
+CL 56%  CX 100%  AG 87%  CPU 84%
 ```
 
 Click it for every limit with a bar, a reset countdown and, when a limit is on
@@ -19,14 +20,19 @@ refresh failed, or it hasn't refreshed for 15 minutes).
 Notifications tell you when a limit passes 90%, when a full limit resets, and
 when Codex credits will run out within the hour.
 
-The panel also shows which agents are running, refreshed every minute: Claude
-Code sessions by name, busy or idle, with their unfinished sub-agents; Codex
-threads active in the last few minutes, with theirs; and Antigravity CLI
-workers by the folder they work in. Hover over the menu bar item for the count.
+The panel also shows your Mac's CPU load (refreshed every 3 seconds, split
+between agents and everything else, with the top non-agent apps underneath,
+load average per core, a **Saturated** indicator when the machine is maxed out,
+and a plain-English speedup suggestion based on the last 10 minutes whenever
+load stays high) and which agents are running, along with the share of your
+Mac's CPU each agent and its child processes are using: Claude Code sessions by
+name, busy or idle, with their unfinished sub-agents; Codex threads active in
+the last few minutes, with theirs; and Antigravity CLI workers by the folder
+they work in. Hover over the menu bar item for the full breakdown.
 
-Tick **Compact** in the panel for numbers only (`56 100 87`, in the order
-Claude, Codex, Antigravity), at 40% of the width; macOS hides menu bar items
-that don't fit beside the notch. Hover over either form for the names.
+Tick **Compact** in the panel for numbers only (`56 100 87 · 84`, plan limits
+followed by CPU), at ~40% of the width; macOS hides menu bar items that don't
+fit beside the notch. Hover over either form for the names.
 
 ## Install
 
@@ -48,7 +54,7 @@ It needs macOS 14 or later and Swift 6, which comes with Xcode 16 or later or
 its Command Line Tools (`xcode-select --install`).
 
 Tools you don't use are left out of the menu bar: without `agy`, say, it shows
-just `CL 56%  CX 100%`, and the panel notes what's missing.
+just `CL 56%  CX 100%  CPU 84%`, and the panel notes what's missing.
 
 ## Where the numbers come from
 
@@ -67,6 +73,12 @@ Running agents come from `claude agents --json` and the records Claude Code
 keeps for each sub-agent, from `thread/list` on `codex app-server`, and from
 the process table for `agy`. Codex can't say which threads its app is running,
 so a thread updated in the last three minutes counts as running.
+
+CPU load and per-agent CPU attribution are read directly from macOS Mach
+(`HOST_CPU_LOAD_INFO`, `getloadavg`) and `libproc` (`proc_pid_rusage`) with no
+subprocesses spawned. Each agent's percentage is its process tree's share of
+your whole Mac's CPU (0–100%), including test runners, compilers and browsers
+it spawns.
 
 Claude's `/usage` prints text meant for people, so a change in its wording can
 break the Claude section until Optician catches up; the other tools answer in
