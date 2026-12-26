@@ -6,6 +6,7 @@ struct PanelView: View {
     let store: UsageStore
     let agents: AgentStore
     let cpu: CPUStore
+    var remote: RemoteCPUStore? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -15,11 +16,15 @@ struct PanelView: View {
             }
             CPUSection(store: cpu)
             Divider()
+            if let remote {
+                RemoteCPUSection(store: remote)
+                Divider()
+            }
             if !agents.providers.isEmpty {
                 AgentsSection(store: agents, cpu: cpu)
                 Divider()
             }
-            Footer(store: store)
+            Footer(store: store, remote: remote)
         }
         .padding(14)
         .frame(width: 330)
@@ -196,6 +201,34 @@ private struct CPUSection: View {
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 2)
+                }
+            }
+        }
+    }
+}
+
+private struct RemoteCPUSection: View {
+    let store: RemoteCPUStore
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 5)) { _ in
+            let percent = store.percent
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("CPU").font(.headline)
+                    Text(store.host).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer()
+                    if let percent {
+                        Text(UsageFormat.percent(percent))
+                            .font(.callout.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(Severity(percent: percent).color)
+                    } else {
+                        Text(store.isRefreshing ? "Measuring…" : "SSH unavailable")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize()
+                    }
+                }
+                if let percent {
+                    Meter(fraction: percent / 100, color: Severity(percent: percent).color)
                 }
             }
         }
@@ -396,6 +429,7 @@ private struct ToolMenu: View {
 
 private struct Footer: View {
     let store: UsageStore
+    let remote: RemoteCPUStore?
     @AppStorage(Settings.compactTitle) private var compact = false
     @AppStorage(Settings.toolColors) private var toolColors = false
 
@@ -408,10 +442,11 @@ private struct Footer: View {
                 Spacer()
                 Button {
                     Task { await store.refresh() }
+                    Task { await remote?.refresh() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
-                .disabled(store.isRefreshing || store.providers.isEmpty)
+                .disabled(store.isRefreshing || (store.providers.isEmpty && remote == nil))
                 .help("Refresh now")
                 Toggle("Compact", isOn: $compact)
                     .toggleStyle(.checkbox)

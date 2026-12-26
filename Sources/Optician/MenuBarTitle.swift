@@ -6,6 +6,7 @@ enum Settings {
     /// Numbers only in the menu bar, for crowded menu bars.
     static let compactTitle = "compactTitle"
     static let toolColors = "toolColors"
+    static var remoteCPUHost: String? { UserDefaults.standard.object(forKey: "remoteCPUHost") as? String }
 
     static func placementKey(_ provider: Provider) -> String { provider.rawValue + "Placement" }
 
@@ -45,7 +46,7 @@ enum MenuBarTitle {
 
     @MainActor
     static func make(from store: UsageStore, cpu: CPUStore, now: Date, compact: Bool,
-                     toolColors: Bool = false) -> NSAttributedString {
+                     toolColors: Bool = false, remote: RemoteCPUStore? = nil) -> NSAttributedString {
         let title = NSMutableAttributedString()
         let providers = store.menuBarProviders
         for (index, provider) in providers.enumerated() {
@@ -64,13 +65,16 @@ enum MenuBarTitle {
                 .foregroundColor: color,
             ]))
         }
-        appendCPU(to: title, reading: cpu.reading, compact: compact, hasPrefix: !providers.isEmpty)
+        appendCPU(to: title, label: "CPU", percent: cpu.reading?.totalPercent, compact: compact, missing: "…")
+        if let remote {
+            appendCPU(to: title, label: "SSH", percent: remote.percent, compact: compact, missing: "–")
+        }
         return title
     }
 
-    private static func appendCPU(to title: NSMutableAttributedString, reading: CPUReading?,
-                                  compact: Bool, hasPrefix: Bool) {
-        if hasPrefix {
+    private static func appendCPU(to title: NSMutableAttributedString, label: String, percent: Double?,
+                                  compact: Bool, missing: String) {
+        if title.length > 0 {
             if compact {
                 title.append(NSAttributedString(string: " · ", attributes: [
                     .font: NSFont.systemFont(ofSize: 11, weight: .regular),
@@ -81,18 +85,18 @@ enum MenuBarTitle {
             }
         }
         if !compact {
-            title.append(NSAttributedString(string: "CPU ", attributes: [
+            title.append(NSAttributedString(string: label + " ", attributes: [
                 .font: NSFont.systemFont(ofSize: 10, weight: .semibold),
                 .foregroundColor: NSColor.secondaryLabelColor,
             ]))
         }
         let (text, textColor): (String, NSColor)
-        if let reading {
-            let formatted = UsageFormat.percent(reading.totalPercent)
+        if let percent {
+            let formatted = UsageFormat.percent(percent)
             text = compact ? formatted.replacingOccurrences(of: "%", with: "") : formatted
-            textColor = color(for: reading.severity)
+            textColor = color(for: Severity(percent: percent))
         } else {
-            text = "…"
+            text = missing
             textColor = .secondaryLabelColor
         }
         title.append(NSAttributedString(string: text, attributes: [
@@ -104,7 +108,7 @@ enum MenuBarTitle {
     /// Names every number, which the compact title leaves to its order, and
     /// includes CPU load and the agents running.
     @MainActor
-    static func tooltip(from store: UsageStore, agents: AgentStore, cpu: CPUStore) -> String {
+    static func tooltip(from store: UsageStore, agents: AgentStore, cpu: CPUStore, remote: RemoteCPUStore? = nil) -> String {
         let limits = store.menuBarProviders.map { provider in
             let percent = store.states[provider]?.usage?.headlinePercent
             return "\(provider.displayName) \(percent.map(UsageFormat.percent) ?? "–")"
@@ -117,6 +121,9 @@ enum MenuBarTitle {
             } else {
                 extras.append("CPU \(breakdown.total)%")
             }
+        }
+        if let remote {
+            extras.append("\(remote.host) CPU \(remote.percent.map(UsageFormat.percent) ?? "unavailable")")
         }
         if agents.updatedAt != nil, !agents.providers.isEmpty {
             let total = cpu.reading?.totalAgents(providers: agents.providers, known: agents.agents) ?? agents.total

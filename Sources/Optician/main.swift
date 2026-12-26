@@ -10,6 +10,8 @@ if CommandLine.arguments.contains("--print") {
     // Fetch once, print and exit: for checking the sources from a terminal.
     Task {
         let selection = Settings.selection
+        let remote = RemoteCPUStore(host: Settings.remoteCPUHost)
+        let remoteSample = Task { await remote?.refresh() }
         let usageSources = selection.ordered(sources, by: \.provider)
         let runningSources = selection.ordered(agentSources, by: \.provider)
         let sampler = DarwinCPUSampler()
@@ -43,6 +45,10 @@ if CommandLine.arguments.contains("--print") {
                 print("  \(consumer.name)  \(UsageFormat.percent(consumer.percent))")
             }
             print("")
+        }
+        if let remote {
+            await remoteSample.value
+            print("CPU (\(remote.host))  \(remote.percent.map(UsageFormat.percent) ?? "SSH unavailable")\n")
         }
         if !runningSources.isEmpty { print("Agents running") }
         for source in runningSources {

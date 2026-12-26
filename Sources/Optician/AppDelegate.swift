@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let store: UsageStore
     private let agents: AgentStore
     private let cpu: CPUStore
+    private let remote = RemoteCPUStore(host: Settings.remoteCPUHost)
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let popover = NSPopover()
     private let notifier = Notifier()
@@ -35,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePanel(_:))
 
-        let panel = NSHostingController(rootView: PanelView(store: store, agents: agents, cpu: cpu))
+        let panel = NSHostingController(rootView: PanelView(store: store, agents: agents, cpu: cpu, remote: remote))
         panel.sizingOptions = .preferredContentSize
         popover.contentViewController = panel
         popover.behavior = .transient
@@ -43,12 +44,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.onChange = { [weak self] in self?.updateTitle() }
         agents.onChange = { [weak self] in self?.updateTitle() }
         cpu.onChange = { [weak self] in self?.updateTitle() }
+        remote?.onChange = { [weak self] in self?.updateTitle() }
         store.onAlert = { [weak self] in self?.notifier.post($0) }
         notifier.start()
         updateTitle()
         store.startPolling()
         agents.startPolling()
         cpu.startPolling()
+        remote?.startPolling()
 
         // Usage goes stale with age alone when a refresh hangs, and nothing
         // else redraws the title then.
@@ -86,13 +89,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let button = statusItem.button else { return }
         let compact = UserDefaults.standard.bool(forKey: Settings.compactTitle)
         let colors = UserDefaults.standard.bool(forKey: Settings.toolColors)
-        let nextTitle = MenuBarTitle.make(from: store, cpu: cpu, now: .now, compact: compact, toolColors: colors)
+        let nextTitle = MenuBarTitle.make(from: store, cpu: cpu, now: .now, compact: compact,
+                                          toolColors: colors, remote: remote)
         if button.attributedTitle != nextTitle || (button.image != nil) != colors {
             button.attributedTitle = nextTitle
             button.image = colors ? MenuBarTitle.image(for: nextTitle) : nil
             button.imagePosition = colors ? .imageOnly : .noImage
         }
-        let nextTip = MenuBarTitle.tooltip(from: store, agents: agents, cpu: cpu)
+        let nextTip = MenuBarTitle.tooltip(from: store, agents: agents, cpu: cpu, remote: remote)
         if button.toolTip != nextTip {
             button.toolTip = nextTip
             button.setAccessibilityLabel(nextTip)
@@ -101,9 +105,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func didWake() {
         cpu.resetBaseline()
+        updateTitle()
         // The network is often still reconnecting right after wake.
         Task {
             try? await Task.sleep(for: .seconds(10))
+            Task { await remote?.refresh() }
             await store.refresh()
         }
     }

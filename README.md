@@ -86,7 +86,7 @@ keeps for each sub-agent, from `thread/list` on `codex app-server`, and from
 the process table for `agy`. Codex can't say which threads its app is running,
 so a thread updated in the last three minutes counts as running.
 
-CPU load and per-agent CPU attribution are read directly from macOS Mach
+Local CPU load and per-agent CPU attribution are read directly from macOS Mach
 (`HOST_CPU_LOAD_INFO`, `getloadavg`) and `libproc` (`proc_pid_rusage`) with no
 subprocesses spawned. Each agent's percentage is its process tree's share of
 your whole Mac's CPU (0–100%), including test runners, compilers and browsers
@@ -106,6 +106,31 @@ The menu bar number for a tool is its fullest limit that blocks the whole tool.
 A cap on one model, such as Claude's weekly Fable limit, shows in the panel but
 not in the menu bar, since the other models stay usable. Antigravity limits
 each model group on its own, so its number is the fullest group window.
+
+### CPU on a second Mac (optional)
+
+If you run agents on another Mac, you can see its CPU load alongside this
+Mac's, for example `CX 42%  CPU 18%  SSH 63%`. In Compact mode the remote
+reading comes last. Hover or open the panel to see the host name.
+
+Use a trusted SSH host or alias that already works without a prompt.
+Put any user, port or identity settings in `~/.ssh/config`. Quit Optician,
+set the host, then reopen the app.
+
+```sh
+defaults write local.optician remoteCPUHost -string build-mac
+open ~/Applications/Optician.app
+```
+
+Optician makes no SSH connections by default. With a host set, it uses
+the system SSH client with strict host key checking to run macOS `top`
+about every 30 seconds. It reads the one-second CPU sample and discards
+the initial average. Agent names, process details and plan limits stay
+local. A failed check or a reading over a minute old shows a dash.
+Retries back off independently of the other readings.
+
+To switch it off, quit Optician, run
+`defaults delete local.optician remoteCPUHost` and reopen it.
 
 ## Refreshing and projections
 
