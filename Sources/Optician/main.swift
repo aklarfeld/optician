@@ -9,16 +9,21 @@ let agentSources: [any AgentSource] = [ClaudeAgentSource(tools: tools), CodexAge
 if CommandLine.arguments.contains("--print") {
     // Fetch once, print and exit: for checking the sources from a terminal.
     Task {
+        let selection = Settings.selection
+        let remote = RemoteCPUStore(host: Settings.remoteCPUHost)
+        let remoteSample = Task { await remote?.refresh() }
+        let usageSources = selection.ordered(sources, by: \.provider)
+        let runningSources = selection.ordered(agentSources, by: \.provider)
         let sampler = DarwinCPUSampler()
         let baseline = sampler.sample()
-        for source in sources {
+        for source in usageSources {
             let result: Result<ProviderUsage, Error>
             do { result = .success(try await source.fetch()) } catch { result = .failure(error) }
             print(UsageFormat.report(source.provider, result, now: .now) + "\n")
         }
         var foundAgents: [Provider: [RunningAgent]] = [:]
         var agentErrors: [Provider: String] = [:]
-        for source in agentSources {
+        for source in runningSources {
             do {
                 foundAgents[source.provider] = try await source.runningAgents()
             } catch {
@@ -29,7 +34,7 @@ if CommandLine.arguments.contains("--print") {
         try? await Task.sleep(for: .milliseconds(500))
         let reading: CPUReading? = baseline.flatMap { prev in
             sampler.sample().map { curr in
-                CPUAttribution.compute(previous: prev, current: curr, agents: foundAgents)
+                CPUAttribution.compute(previous: prev, current: curr, agents: foundAgents, tracked: Set(selection.tracked))
             }
         }
         if let reading {
@@ -41,8 +46,12 @@ if CommandLine.arguments.contains("--print") {
             }
             print("")
         }
-        print("Agents running")
-        for source in agentSources {
+        if let remote {
+            await remoteSample.value
+            print("CPU (\(remote.host))  \(remote.percent.map(UsageFormat.percent) ?? "SSH unavailable")\n")
+        }
+        if !runningSources.isEmpty { print("Agents running") }
+        for source in runningSources {
             if let error = agentErrors[source.provider] {
                 print("  \(source.provider.displayName): \(error)")
                 continue

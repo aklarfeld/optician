@@ -5,6 +5,34 @@ import OpticianCore
 enum Settings {
     /// Numbers only in the menu bar, for crowded menu bars.
     static let compactTitle = "compactTitle"
+    static let toolColors = "toolColors"
+    static var remoteCPUHost: String? { UserDefaults.standard.object(forKey: "remoteCPUHost") as? String }
+
+    static func placementKey(_ provider: Provider) -> String { provider.rawValue + "Placement" }
+
+    static var selection: ToolSelection {
+        ToolSelection { provider in
+            let value = UserDefaults.standard.string(forKey: placementKey(provider))
+            return value.flatMap(ToolSelection.Placement.init(rawValue:)) ?? .menuBar
+        }
+    }
+}
+
+extension Provider {
+    private static let copper = NSColor(name: nil) { appearance in
+        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return dark ? NSColor(srgbRed: 1, green: 0.62, blue: 0.45, alpha: 1)
+                    : NSColor(srgbRed: 0.74, green: 0.30, blue: 0.13, alpha: 1)
+    }
+
+    /// Distinguish tools without changing the warning, critical or stale colors.
+    var toolColor: NSColor {
+        switch self {
+        case .claude: Self.copper
+        case .codex: .systemBlue
+        case .antigravity: .systemPurple
+        }
+    }
 }
 
 /// The status item's text, such as "CL 56%  CX 100%  AG 87%  CPU 74%", or
@@ -17,31 +45,36 @@ enum MenuBarTitle {
     static let staleAfter: TimeInterval = 15 * 60
 
     @MainActor
-    static func make(from store: UsageStore, cpu: CPUStore, now: Date, compact: Bool) -> NSAttributedString {
+    static func make(from store: UsageStore, cpu: CPUStore, now: Date, compact: Bool,
+                     toolColors: Bool = false, remote: RemoteCPUStore? = nil) -> NSAttributedString {
         let title = NSMutableAttributedString()
-        let providers = shownProviders(store)
+        let providers = store.menuBarProviders
         for (index, provider) in providers.enumerated() {
             if index > 0 { title.append(NSAttributedString(string: compact ? " " : "  ")) }
+            let tint = toolColors ? provider.toolColor : nil
             if !compact {
                 title.append(NSAttributedString(string: provider.tag + " ", attributes: [
                     .font: NSFont.systemFont(ofSize: 10, weight: .semibold),
-                    .foregroundColor: NSColor.secondaryLabelColor,
+                    .foregroundColor: tint ?? NSColor.secondaryLabelColor,
                 ]))
             }
-            var (text, color) = value(for: store.states[provider] ?? .init(), now: now)
+            var (text, color) = value(for: store.states[provider] ?? .init(), now: now, tint: tint)
             if compact { text = text.replacingOccurrences(of: "%", with: "") }
             title.append(NSAttributedString(string: text, attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
                 .foregroundColor: color,
             ]))
         }
-        appendCPU(to: title, reading: cpu.reading, compact: compact, hasPrefix: !providers.isEmpty)
+        appendCPU(to: title, label: "CPU", percent: cpu.reading?.totalPercent, compact: compact, missing: "…")
+        if let remote {
+            appendCPU(to: title, label: "SSH", percent: remote.percent, compact: compact, missing: "–")
+        }
         return title
     }
 
-    private static func appendCPU(to title: NSMutableAttributedString, reading: CPUReading?,
-                                  compact: Bool, hasPrefix: Bool) {
-        if hasPrefix {
+    private static func appendCPU(to title: NSMutableAttributedString, label: String, percent: Double?,
+                                  compact: Bool, missing: String) {
+        if title.length > 0 {
             if compact {
                 title.append(NSAttributedString(string: " · ", attributes: [
                     .font: NSFont.systemFont(ofSize: 11, weight: .regular),
@@ -52,18 +85,18 @@ enum MenuBarTitle {
             }
         }
         if !compact {
-            title.append(NSAttributedString(string: "CPU ", attributes: [
+            title.append(NSAttributedString(string: label + " ", attributes: [
                 .font: NSFont.systemFont(ofSize: 10, weight: .semibold),
                 .foregroundColor: NSColor.secondaryLabelColor,
             ]))
         }
         let (text, textColor): (String, NSColor)
-        if let reading {
-            let formatted = UsageFormat.percent(reading.totalPercent)
+        if let percent {
+            let formatted = UsageFormat.percent(percent)
             text = compact ? formatted.replacingOccurrences(of: "%", with: "") : formatted
-            textColor = color(for: reading.severity)
+            textColor = color(for: Severity(percent: percent))
         } else {
-            text = "…"
+            text = missing
             textColor = .secondaryLabelColor
         }
         title.append(NSAttributedString(string: text, attributes: [
@@ -72,19 +105,11 @@ enum MenuBarTitle {
         ]))
     }
 
-    /// The tools to show: all but those not set up, unless that's every one
-    /// (then all, as dashes, so the item never vanishes).
-    @MainActor
-    private static func shownProviders(_ store: UsageStore) -> [Provider] {
-        let available = store.providers.filter { store.states[$0]?.isUnavailable != true }
-        return available.isEmpty ? store.providers : available
-    }
-
     /// Names every number, which the compact title leaves to its order, and
     /// includes CPU load and the agents running.
     @MainActor
-    static func tooltip(from store: UsageStore, agents: AgentStore, cpu: CPUStore) -> String {
-        let limits = shownProviders(store).map { provider in
+    static func tooltip(from store: UsageStore, agents: AgentStore, cpu: CPUStore, remote: RemoteCPUStore? = nil) -> String {
+        let limits = store.menuBarProviders.map { provider in
             let percent = store.states[provider]?.usage?.headlinePercent
             return "\(provider.displayName) \(percent.map(UsageFormat.percent) ?? "–")"
         }
@@ -97,20 +122,36 @@ enum MenuBarTitle {
                 extras.append("CPU \(breakdown.total)%")
             }
         }
-        if agents.updatedAt != nil {
+        if let remote {
+            extras.append("\(remote.host) CPU \(remote.percent.map(UsageFormat.percent) ?? "unavailable")")
+        }
+        if agents.updatedAt != nil, !agents.providers.isEmpty {
             let total = cpu.reading?.totalAgents(providers: agents.providers, known: agents.agents) ?? agents.total
             extras.append("\(total) agent\(total == 1 ? "" : "s") running")
         }
         return (limits + extras).joined(separator: " · ")
     }
 
-    private static func value(for state: UsageStore.State, now: Date) -> (String, NSColor) {
+    /// A non-template image keeps the colors on menu bars that tint button text.
+    @MainActor static func image(for title: NSAttributedString) -> NSImage {
+        let size = title.size()
+        let image = NSImage(size: NSSize(width: ceil(size.width), height: 18), flipped: false) { bounds in
+            title.draw(at: NSPoint(x: 0, y: floor((bounds.height - size.height) / 2)))
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+
+    private static func value(for state: UsageStore.State, now: Date, tint: NSColor?) -> (String, NSColor) {
         guard let percent = state.usage?.headlinePercent else {
             let loading = state.usage == nil && state.error == nil
             return (loading ? "…" : "–", .secondaryLabelColor)
         }
-        let stale = state.isStale(at: now, maxAge: staleAfter)
-        return (UsageFormat.percent(percent), stale ? .tertiaryLabelColor : color(for: state.headlineSeverity ?? .normal))
+        let text = UsageFormat.percent(percent)
+        if state.isStale(at: now, maxAge: staleAfter) { return (text, .tertiaryLabelColor) }
+        let severity = state.headlineSeverity ?? .normal
+        return (text, severity == .normal ? tint ?? .labelColor : color(for: severity))
     }
 
     private static func color(for severity: Severity) -> NSColor {

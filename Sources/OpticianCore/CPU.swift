@@ -179,8 +179,14 @@ public enum CPUAttribution {
         previous: SystemSample,
         current: SystemSample,
         agents: [Provider: [RunningAgent]],
-        ownPID: pid_t = getpid()
+        ownPID: pid_t = getpid(),
+        tracked: Set<Provider> = Set(Provider.allCases)
     ) -> CPUReading {
+        func trackedProvider(_ name: String) -> Provider? {
+            guard let tool = provider(forProcessName: name), tracked.contains(tool) else { return nil }
+            return tool
+        }
+
         let deltaTotal = current.hostTicks.total >= previous.hostTicks.total
             ? current.hostTicks.total - previous.hostTicks.total : 0
         let deltaBusy = current.hostTicks.busy >= previous.hostTicks.busy
@@ -211,7 +217,7 @@ public enum CPUAttribution {
 
         // Known agents with direct PIDs (Claude sessions, Antigravity workers).
         var knownByPID: [pid_t: (provider: Provider, agent: RunningAgent)] = [:]
-        for (provider, list) in agents {
+        for (provider, list) in agents where tracked.contains(provider) {
             for agent in list {
                 guard let pid = agent.pid, currByPID[pid] != nil, !isOwnProcess(pid) else { continue }
                 knownByPID[pid] = (provider, agent)
@@ -221,7 +227,7 @@ public enum CPUAttribution {
         // All processes that represent any agent executable or known agent PID.
         let allAgentPIDs = Set(current.processes.compactMap { proc -> pid_t? in
             guard !isOwnProcess(proc.pid) else { return nil }
-            if knownByPID[proc.pid] != nil || provider(forProcessName: proc.name) != nil { return proc.pid }
+            if knownByPID[proc.pid] != nil || trackedProvider(proc.name) != nil { return proc.pid }
             return nil
         })
 
@@ -232,7 +238,7 @@ public enum CPUAttribution {
         for proc in current.processes {
             guard knownByPID[proc.pid] == nil,
                   !isOwnProcess(proc.pid),
-                  let provider = provider(forProcessName: proc.name) else { continue }
+                  let provider = trackedProvider(proc.name) else { continue }
             let nestedInAgent = hasStrictAncestor(proc.pid, matching: { allAgentPIDs.contains($0) }, in: currByPID)
             guard !nestedInAgent else { continue }
             extraRootsByProvider[provider, default: []].append(proc.pid)
@@ -286,7 +292,7 @@ public enum CPUAttribution {
 
         // 3. Attribute Codex roots (Codex's `thread/list` has no PIDs, only CWDs).
         let codexRoots = (extraRootsByProvider[.codex] ?? []).sorted()
-        let codexAgents = agents[.codex] ?? []
+        let codexAgents = tracked.contains(.codex) ? agents[.codex] ?? [] : []
         attributeCodex(
             roots: codexRoots,
             threads: codexAgents,
@@ -838,6 +844,14 @@ public final class CPUStore {
     public private(set) var reading: CPUReading?
     /// Actionable hint based on the last 10 minutes of CPU load, when the Mac has been busy.
     public private(set) var suggestion: CPUSuggestion?
+    public var tracked = Set(Provider.allCases) {
+        didSet {
+            guard tracked != oldValue else { return }
+            history.reset()
+            suggestion = nil
+            reading = nil
+        }
+    }
     private let sampler: any CPUSampler
     private let agentsProvider: @MainActor () -> [Provider: [RunningAgent]]
     private let ownPID: pid_t
@@ -896,7 +910,8 @@ public final class CPUStore {
                 previous: previous,
                 current: sample,
                 agents: currentAgents,
-                ownPID: ownPID
+                ownPID: ownPID,
+                tracked: tracked
             )
             let timestamp = now()
             history.record(next, agents: currentAgents, at: timestamp)

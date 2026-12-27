@@ -16,31 +16,39 @@ enum Snapshot {
         let store: UsageStore
         let clock: Date
         let agents: AgentStore
+        let selection = Settings.selection
+        let remote = demo ? nil : RemoteCPUStore(host: Settings.remoteCPUHost)
         if demo {
-            (store, clock) = await loadedStore(sources: Demo.sources, readings: 4)
-            agents = AgentStore(sources: Demo.agentSources)
+            (store, clock) = await loadedStore(sources: Demo.sources, readings: 4, selection: selection)
+            agents = AgentStore(sources: Demo.agentSources, selection: selection)
             await agents.refresh()
             cpu = CPUStore(initialReading: Demo.cpuReading, initialSuggestion: Demo.cpuSuggestion)
         } else {
-            agents = AgentStore(sources: agentSources)
+            agents = AgentStore(sources: agentSources, selection: selection)
             cpu = CPUStore(agents: { agents.agents })
+            cpu.tracked = Set(selection.tracked)
             await cpu.sampleOnce()
-            (store, clock) = await loadedStore(sources: sources, readings: 1)
+            (store, clock) = await loadedStore(sources: sources, readings: 1, selection: selection)
             await agents.refresh()
+            await remote?.refresh()
             try? await Task.sleep(for: .seconds(1))
             await cpu.sampleOnce()
         }
 
+        let colors = UserDefaults.standard.bool(forKey: Settings.toolColors)
+        func title(compact: Bool) -> NSAttributedString {
+            MenuBarTitle.make(from: store, cpu: cpu, now: clock, compact: compact, toolColors: colors, remote: remote)
+        }
         for compact in [false, true] {
-            let width = MenuBarTitle.make(from: store, cpu: cpu, now: clock, compact: compact).size().width
+            let width = title(compact: compact).size().width
             print("\(compact ? "compact" : "full") title: \(Int(width.rounded()))pt wide")
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             let content = VStack(alignment: .trailing, spacing: 6) {
-                TitlePreview(title: MenuBarTitle.make(from: store, cpu: cpu, now: clock, compact: false))
-                TitlePreview(title: MenuBarTitle.make(from: store, cpu: cpu, now: clock, compact: true))
-                PanelView(store: store, agents: agents, cpu: cpu)
+                TitlePreview(title: title(compact: false))
+                TitlePreview(title: title(compact: true))
+                PanelView(store: store, agents: agents, cpu: cpu, remote: remote)
                     .background(.background, in: RoundedRectangle(cornerRadius: 10))
             }
             .padding(10)
@@ -60,9 +68,10 @@ enum Snapshot {
     }
 
     /// A store fed `readings` refreshes, ten minutes apart on a fast-forwarded clock.
-    private static func loadedStore(sources: [any UsageSource], readings: Int) async -> (UsageStore, Date) {
+    private static func loadedStore(sources: [any UsageSource], readings: Int,
+                                    selection: ToolSelection = ToolSelection()) async -> (UsageStore, Date) {
         var clock = Date.now
-        let store = UsageStore(sources: sources, now: { clock })
+        let store = UsageStore(sources: sources, selection: selection, now: { clock })
         for _ in 0..<readings {
             await store.refresh()
             clock.addTimeInterval(10 * 60)
