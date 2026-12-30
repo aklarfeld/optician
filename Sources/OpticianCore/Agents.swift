@@ -54,10 +54,13 @@ public final class AgentStore {
     }
 
     public func setSelection(_ selection: ToolSelection) {
+        let next = selection.ordered(sources, by: \.provider).map(\.provider)
+        guard next != providers else { return }
         let previous = providers
-        providers = selection.ordered(sources, by: \.provider).map(\.provider)
+        providers = next
         agents = agents.filter { providers.contains($0.key) }
         errors = errors.filter { providers.contains($0.key) }
+        if providers.isEmpty { updatedAt = nil }
         if poller != nil, providers.contains(where: { !previous.contains($0) }) {
             Task { await refresh() }
         }
@@ -83,7 +86,7 @@ public final class AgentStore {
     }
 
     public func refresh() async {
-        guard !isRefreshing else { return }
+        guard !isRefreshing, !providers.isEmpty else { return }
         isRefreshing = true
         defer { isRefreshing = false }
         let results = await withTaskGroup(of: (Provider, Result<[RunningAgent], Error>).self) { group in
@@ -102,9 +105,11 @@ public final class AgentStore {
                 agents[provider] = running
                 errors[provider] = nil
             case .failure(let error):
+                agents[provider] = nil
                 errors[provider] = error.localizedDescription
             }
         }
+        guard !providers.isEmpty else { return }
         updatedAt = .now
         onChange?()
     }
